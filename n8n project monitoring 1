@@ -1,0 +1,775 @@
+{
+  "name": "n8n project monitoring 1",
+  "nodes": [
+    {
+      "parameters": {
+        "public": true,
+        "initialMessages": "Hi! Which rug category would you like to analyze? You can add an optional focus keyword, e.g. Area Rug\\nfocus: washable",
+        "options": {}
+      },
+      "id": "cf859ef1-fd0c-4d10-baad-62cab6cc9ada",
+      "name": "When chat message received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        64,
+        -16
+      ],
+      "webhookId": "e7d6a7cb-fc5d-4372-a369-de365cd5ee27"
+    },
+    {
+      "parameters": {
+        "jsCode": "// INPUT PARSER - Project 3 Competitor Monitoring\n// Extracts category + optional focus keyword from chat input.\n// Products for each retailer are pulled by category from the program's data server.\n\nconst input = $input.first().json.chatInput || '';\n\nconst categories = [\n  { key: 'area_rug',       displayName: 'Area Rug',       patterns: ['area rug', 'area rugs'] },\n  { key: 'outdoor_rug',    displayName: 'Outdoor Rug',    patterns: ['outdoor rug', 'outdoor rugs', 'patio rug', 'patio rugs'] },\n  { key: 'hallway_runner', displayName: 'Hallway Runner', patterns: ['hallway runner', 'runner rug', 'hall runner', 'runners', 'hallway runners'] },\n  { key: 'shag_rug',       displayName: 'Shag Rug',       patterns: ['shag rug', 'shag rugs', 'shaggy rug', 'shaggy rugs'] },\n];\n\nconst lowerInput = input.toLowerCase();\nlet detectedCategory = null;\nfor (const cat of categories) {\n  for (const pattern of cat.patterns) {\n    if (lowerInput.includes(pattern)) {\n      detectedCategory = cat;\n      break;\n    }\n  }\n  if (detectedCategory) break;\n}\n\n// Optional focus keyword (e.g. \"focus: washable\")\nconst focusMatch = input.match(/focus\\s*:\\s*([^\\n]+)/i);\nconst focus = focusMatch ? focusMatch[1].trim() : '';\n\nconst hasCategory = !!detectedCategory;\nconst categoryKey = detectedCategory ? detectedCategory.key : null;\nconst categoryDisplayName = detectedCategory ? detectedCategory.displayName : null;\n\nreturn [{\n  json: {\n    category: categoryKey,\n    categoryKey,\n    categoryDisplayName,\n    focus,\n    hasValidInput: hasCategory,\n    errorReason: hasCategory ? null : 'no_category',\n    originalInput: input,\n    parsedAt: new Date().toISOString(),\n  }\n}];\n"
+      },
+      "id": "cbed316a-e94d-4af0-8df2-d1c065a349e9",
+      "name": "Input Parser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://34.196.186.128:8000/api/products/wayfair",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "category",
+              "value": "={{ $('Input Parser').item.json.categoryKey }}"
+            },
+            {
+              "name": "limit",
+              "value": "10"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "2df91583-4f54-41b9-adb6-36b01d3b1535",
+      "name": "Fetch Wayfair Products",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        592,
+        -16
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reshape FastAPI response to the legacy shape that downstream consumers expect.\nconst r = $input.first().json;\nconst products = r.products || [];\nreturn [{\n  json: {\n    wayfair_products: products.map(p => ({\n      url: p.url,\n      name: p.name,\n      price: p.price,\n      details: p.details || [],\n      pattern: p.pattern || '',\n      image_url: p.image_url || '',\n      rating: p.rating || '',\n      review_count: p.review_count || '',\n      scraped_at: r.scraped_at || new Date().toISOString(),\n    })),\n    totalWayfair: products.length,\n    totalProducts: products.length,\n    scrapedAt: r.scraped_at || new Date().toISOString(),\n  },\n}];"
+      },
+      "id": "76642369-3684-4cb4-ab1b-97e69e66b874",
+      "name": "Reshape Wayfair Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        864,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "id": "23b42ef9-8be5-4378-9674-29c4afdcac66",
+      "name": "Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1152,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://34.196.186.128:8000/api/products/amazon",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "category",
+              "value": "={{ $('Input Parser').item.json.categoryKey }}"
+            },
+            {
+              "name": "limit",
+              "value": "10"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "1b645c8b-ea6e-4498-85ff-ee8dece25bee",
+      "name": "Fetch Amazon Products",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        592,
+        240
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reshape FastAPI response to the legacy shape that downstream consumers expect.\nconst r = $input.first().json;\nconst products = r.products || [];\nreturn [{\n  json: {\n    amazonProducts: products.map(p => ({\n      url: p.url,\n      name: p.name,\n      price: p.price,\n      details: p.details || [],\n      pattern: p.pattern || '',\n      image_url: p.image_url || '',\n      rating: p.rating || '',\n      review_count: p.review_count || '',\n      scraped_at: r.scraped_at || new Date().toISOString(),\n    })),\n    totalAmazonProducts: products.length,\n    totalProducts: products.length,\n    scrapedAt: r.scraped_at || new Date().toISOString(),\n  },\n}];"
+      },
+      "id": "9fcb29b1-26e1-402f-b945-8795f59cd4ec",
+      "name": "Reshape Amazon Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        864,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://34.196.186.128:8000/api/products/walmart",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "category",
+              "value": "={{ $('Input Parser').item.json.categoryKey }}"
+            },
+            {
+              "name": "limit",
+              "value": "10"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "74355398-2d52-4a4d-bf7c-ad26021d5a03",
+      "name": "Fetch Walmart Products",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        592,
+        512
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reshape FastAPI response to the legacy shape that downstream consumers expect.\nconst r = $input.first().json;\nconst products = r.products || [];\nreturn [{\n  json: {\n    walmartProducts: products.map(p => ({\n      url: p.url,\n      name: p.name,\n      price: p.price,\n      details: p.details || [],\n      pattern: p.pattern || '',\n      image_url: p.image_url || '',\n      rating: p.rating || '',\n      review_count: p.review_count || '',\n      scraped_at: r.scraped_at || new Date().toISOString(),\n    })),\n    totalWalmartProducts: products.length,\n    totalProducts: products.length,\n    scrapedAt: r.scraped_at || new Date().toISOString(),\n  },\n}];"
+      },
+      "id": "1c02b3b7-2c01-41c9-9e29-f7aeaf2ce057",
+      "name": "Reshape Walmart Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        864,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const wayfairData = $('Reshape Wayfair Response').first().json || {};\nconst amazonData = $('Reshape Amazon Response').first().json || {};\nconst walmartData = $('Reshape Walmart Response').first().json || {};\nconst inputData = $('Input Parser').first().json || {};\nconst category = inputData.categoryDisplayName || 'Rugs';\nconst amazonProductCount = amazonData.amazonProducts?.length || amazonData.totalProducts || 0;\nconst wayfairProductCount = wayfairData.wayfair_products?.length || wayfairData.totalWayfair || 0;\nconst walmartProductCount = walmartData.walmartProducts?.length || walmartData.totalWalmartProducts || 0;\nconst esc = s => String(s).replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\\\"':'&quot;'}[c]));\nconst html = `<section class=\\\"scope-section\\\"><h2>Scope of Research</h2><div class=\\\"scope-grid\\\"><div class=\\\"scope-card\\\"><h4>Category Analyzed</h4><p class=\\\"scope-value\\\">${esc(category)}</p></div><div class=\\\"scope-card\\\"><h4>Competitors Reviewed</h4><ul><li>Amazon — ${amazonProductCount} products</li><li>Walmart — ${walmartProductCount} products</li><li>Wayfair — ${wayfairProductCount} products (baseline)</li></ul></div><div class=\\\"scope-card\\\"><h4>Data Sources</h4><ul><li>Product listings and pricing</li><li>Customer ratings and reviews, when available</li><li>Product features and specifications</li></ul></div><div class=\\\"scope-card\\\"><h4>Report Generated</h4><p>${new Date().toLocaleDateString('en-US')}</p></div></div></section>`;\nreturn [{json:{section:'scope',html,metadata:{category,amazonProductCount,wayfairProductCount,walmartProductCount,generatedAt:new Date().toISOString()}}}];"
+      },
+      "id": "c0de58c7-96ad-4b2f-ae98-b9da1d09c1ea",
+      "name": "Scope Generator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1424,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 15,
+        "unit": "seconds"
+      },
+      "id": "759a9a64-fa0e-476a-a8a3-499469a6d738",
+      "name": "Wait After Scope",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        -16
+      ],
+      "webhookId": "b379908b-7bc1-4a03-99ee-6501410dab58"
+    },
+    {
+      "parameters": {
+        "model": "openrouter/free",
+        "options": {}
+      },
+      "id": "3c96c581-9030-4981-8e66-5c4a4b7e11ba",
+      "name": "OpenRouter Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        3360,
+        544
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "NBUJJxMkCkH1DrXU",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "CATEGORY: {{ $('Input Parser').first().json.categoryDisplayName }}\\nFOCUS: {{ $('Input Parser').first().json.focus }}\\nWAYFAIR: {{ JSON.stringify($('Reshape Wayfair Response').first().json.wayfair_products || []) }}\\nAMAZON: {{ JSON.stringify($('Reshape Amazon Response').first().json.amazonProducts || []) }}\\nWALMART: {{ JSON.stringify($('Reshape Walmart Response').first().json.walmartProducts || []) }}",
+        "options": {
+          "systemMessage": "Compare Wayfair vs Amazon and Walmart. Lead with the most important competitive insight. Include 5-6 findings on price positioning, assortment, ratings/reviews, Wayfair advantage, Walmart opportunities/threats, and strategic opportunity; finish with strategic implications. Return HTML only in a section with class executive-summary. Use only supplied evidence. Do not invent figures, ratings, products, URLs, brands, shipping claims, or market facts. Mark unavailable values as N/A. Output valid HTML only."
+        }
+      },
+      "id": "336cb557-69db-4837-af64-fafbeb06e4e6",
+      "name": "Executive Summary Generator",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        2368,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "63de8696-d8e8-4374-8bc3-4bfe02716805",
+      "name": "Wait After Executive",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        2224,
+        -16
+      ],
+      "webhookId": "3e3f4dae-92b1-46bd-bd9a-f3d458ac4ba8"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "CATEGORY: {{ $('Input Parser').first().json.categoryDisplayName }}\\nFOCUS: {{ $('Input Parser').first().json.focus }}\\nWAYFAIR: {{ JSON.stringify($('Reshape Wayfair Response').first().json.wayfair_products || []) }}\\nAMAZON: {{ JSON.stringify($('Reshape Amazon Response').first().json.amazonProducts || []) }}\\nWALMART: {{ JSON.stringify($('Reshape Walmart Response').first().json.walmartProducts || []) }}",
+        "options": {
+          "systemMessage": "Analyze Amazon AND Walmart products. Include product counts, price ranges, average ratings where available, top 3 performers with clickable product URLs, common features, size/color variety, and cross-competitor insights. Use actual URLs from supplied data; never invent data. Return HTML only, section class competitor-analysis. Use only supplied evidence. Do not invent figures, ratings, products, URLs, brands, shipping claims, or market facts. Mark unavailable values as N/A. Output valid HTML only."
+        }
+      },
+      "id": "bb721ee2-a826-442d-942e-aad246b87c31",
+      "name": "Amazon Analysis Generator",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 25,
+        "unit": "seconds"
+      },
+      "id": "d602f585-d91e-41a5-ba32-4c457bdf508c",
+      "name": "Wait After Amazon",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        2736,
+        -16
+      ],
+      "webhookId": "dd5896c4-d49e-4057-82c3-ce254e336693"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "CATEGORY: {{ $('Input Parser').first().json.categoryDisplayName }}\\nFOCUS: {{ $('Input Parser').first().json.focus }}\\nWAYFAIR: {{ JSON.stringify($('Reshape Wayfair Response').first().json.wayfair_products || []) }}\\nAMAZON: {{ JSON.stringify($('Reshape Amazon Response').first().json.amazonProducts || []) }}\\nWALMART: {{ JSON.stringify($('Reshape Walmart Response').first().json.walmartProducts || []) }}",
+        "options": {
+          "systemMessage": "Create an objective three-way Wayfair vs Amazon vs Walmart comparison table covering average/min/max prices where parseable, product variety/count, rating distribution, feature highlights, size/color options, and shipping only if supplied. Add winner badges based on evidence and use Tie/N/A where needed. Return HTML only, section class competitor-comparison. Use only supplied evidence. Do not invent figures, ratings, products, URLs, brands, shipping claims, or market facts. Mark unavailable values as N/A. Output valid HTML only."
+        }
+      },
+      "id": "a565aadc-60cb-470c-a6f9-0b23bb416896",
+      "name": "Comparison Generator",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        3392,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "0bfbe85d-ed3a-411c-8879-6b363f7d2f97",
+      "name": "Wait After Comparison",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        3248,
+        -16
+      ],
+      "webhookId": "244ff3fa-379b-4e88-b7d9-440987d48948"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "CATEGORY: {{ $('Input Parser').first().json.categoryDisplayName }}\\nFOCUS: {{ $('Input Parser').first().json.focus }}\\nWAYFAIR: {{ JSON.stringify($('Reshape Wayfair Response').first().json.wayfair_products || []) }}\\nAMAZON: {{ JSON.stringify($('Reshape Amazon Response').first().json.amazonProducts || []) }}\\nWALMART: {{ JSON.stringify($('Reshape Walmart Response').first().json.walmartProducts || []) }}",
+        "options": {
+          "systemMessage": "Analyze price positioning and assortment whitespace across Wayfair, Amazon, Walmart. Calculate only from available numeric prices; identify underserved price bands, styles, materials, sizes and features. Clearly label limited sample sizes. Return HTML only, section class pricing-whitespace. Use only supplied evidence. Do not invent figures, ratings, products, URLs, brands, shipping claims, or market facts. Mark unavailable values as N/A. Output valid HTML only."
+        }
+      },
+      "id": "25020c6c-d39e-49b0-9339-69562edc247b",
+      "name": "Pricing & Whitespace Generator",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        3888,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "c304cfd9-65f2-471f-a266-3e8d410aa71c",
+      "name": "Wait After Pricing",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        3744,
+        -16
+      ],
+      "webhookId": "4bdc0e0f-c7fe-40c5-88af-7146458a0277"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "CATEGORY: {{ $('Input Parser').first().json.categoryDisplayName }}\\nFOCUS: {{ $('Input Parser').first().json.focus }}\\nWAYFAIR: {{ JSON.stringify($('Reshape Wayfair Response').first().json.wayfair_products || []) }}\\nAMAZON: {{ JSON.stringify($('Reshape Amazon Response').first().json.amazonProducts || []) }}\\nWALMART: {{ JSON.stringify($('Reshape Walmart Response').first().json.walmartProducts || []) }}",
+        "options": {
+          "systemMessage": "Provide prioritized, actionable recommendations for Wayfair based on supplied competitor data: product assortment, pricing, merchandising, content, customer trust, and quick wins. Distinguish evidence from hypotheses. Return HTML only, section class recommendations. Use only supplied evidence. Do not invent figures, ratings, products, URLs, brands, shipping claims, or market facts. Mark unavailable values as N/A. Output valid HTML only."
+        }
+      },
+      "id": "a2c709c3-9c7a-4d77-bba5-de72ac904599",
+      "name": "Recommendations Generator",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        4416,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "73deb368-ec88-4b19-9aeb-bcdddb5e591b",
+      "name": "Wait Before Supplier",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        4272,
+        -16
+      ],
+      "webhookId": "4476a3dc-dec3-4b60-abb2-2bf2943fc2af"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "CATEGORY: {{ $('Input Parser').first().json.categoryDisplayName }}\\nFOCUS: {{ $('Input Parser').first().json.focus }}\\nWAYFAIR: {{ JSON.stringify($('Reshape Wayfair Response').first().json.wayfair_products || []) }}\\nAMAZON: {{ JSON.stringify($('Reshape Amazon Response').first().json.amazonProducts || []) }}\\nWALMART: {{ JSON.stringify($('Reshape Walmart Response').first().json.walmartProducts || []) }}",
+        "options": {
+          "systemMessage": "Identify supplier/brand opportunities only from supplier or brand names actually present in the supplied product data. Summarize brands, product types, observable positioning and follow-up research questions. If supplier data is absent, explicitly state that supplier identities cannot be reliably determined from listings; do not fabricate suppliers. Return HTML only, section class supplier-identification. Use only supplied evidence. Do not invent figures, ratings, products, URLs, brands, shipping claims, or market facts. Mark unavailable values as N/A. Output valid HTML only."
+        }
+      },
+      "id": "14eff1a4-c428-4ceb-855a-f199236cc3fe",
+      "name": "Supplier Identification Generator",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        4768,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const category = $('Input Parser').first().json.categoryDisplayName || 'Rugs';\nconst scopeHtml = $('Scope Generator').first().json.html || '';\nconst get = n => { try { const j = $(n).first().json || {}; return j.output || j.text || j.response || j.html || ''; } catch(e) { return ''; } };\nconst sections = ['Executive Summary Generator','Amazon Analysis Generator','Comparison Generator','Pricing & Whitespace Generator','Recommendations Generator','Supplier Identification Generator'];\nconst body = [scopeHtml, ...sections.map(get)].join('\\n');\nconst html = `<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Competitor Analysis — ${category}</title><style>body{font:16px/1.6 Arial,sans-serif;background:#f5f6fa;color:#273044;margin:0;padding:24px}.report{max-width:1100px;margin:auto;background:white;padding:36px;border-radius:14px}header{background:linear-gradient(135deg,#6d28d9,#4338ca);color:white;padding:32px;border-radius:10px;text-align:center}section{margin:30px 0;padding-bottom:22px;border-bottom:1px solid #e5e7eb}h2{color:#4338ca}table{width:100%;border-collapse:collapse}td,th{padding:10px;border:1px solid #ddd;text-align:left}a{color:#5b21b6}li{margin:6px 0}.scope-grid,.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}.scope-card,.stat-card{background:#f8fafc;padding:16px;border:1px solid #e5e7eb;border-radius:8px}@media print{body{background:white;padding:0}.report{box-shadow:none}}</style></head><body><div class=\"report\"><header><h1>Competitor Analysis Report</h1><p>${category} — Wayfair vs Amazon vs Walmart</p></header><main>${body}</main><footer><p>Generated ${new Date().toLocaleDateString()} · Data limited to retrieved product listings.</p></footer></div></body></html>`;\nreturn [{json:{output:html,sections:{scope:!!scopeHtml},generatedAt:new Date().toISOString()}}];"
+      },
+      "id": "2b0e4fde-0361-4808-9cf2-bbd012332f10",
+      "name": "HTML Assembler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5104,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "let html=$input.first().json.output||''; html=html.replace(/```html|```/g,'').trim(); if(!/^<!doctype html>/i.test(html)) html='<!doctype html>'+html; return [{json:{cleaned_html:html,minified_html:html.replace(/\\s+/g,' ').trim(),agent_id:3}}];"
+      },
+      "id": "cb808983-96a6-4a25-8022-aea6fb7d2215",
+      "name": "Clean AI output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5296,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const html=$input.first().json.minified_html||$input.first().json.cleaned_html||''; const category=$('Input Parser').first().json.categoryDisplayName||'Rug'; const date=new Date().toISOString().slice(0,10); const fileName=category.toLowerCase().replace(/\\s+/g,'_')+'_competitor_report_'+date+'.html'; const buffer=Buffer.from(html,'utf8'); return [{json:{fileName,category,generatedAt:new Date().toISOString()},binary:{data:{data:buffer.toString('base64'),mimeType:'text/html',fileName}}}];"
+      },
+      "id": "2175c911-150a-4b83-8487-892932ee04da",
+      "name": "Download HTML file from Here",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5488,
+        -16
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Input Parser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input Parser": {
+      "main": [
+        [
+          {
+            "node": "Fetch Wayfair Products",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Amazon Products",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Walmart Products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Wayfair Products": {
+      "main": [
+        [
+          {
+            "node": "Reshape Wayfair Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reshape Wayfair Response": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Amazon Products": {
+      "main": [
+        [
+          {
+            "node": "Reshape Amazon Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reshape Amazon Response": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Fetch Walmart Products": {
+      "main": [
+        [
+          {
+            "node": "Reshape Walmart Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reshape Walmart Response": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Scope Generator": {
+      "main": [
+        [
+          {
+            "node": "Wait After Scope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait After Scope": {
+      "main": [
+        [
+          {
+            "node": "Executive Summary Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Executive Summary Generator": {
+      "main": [
+        [
+          {
+            "node": "Wait After Executive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait After Executive": {
+      "main": [
+        [
+          {
+            "node": "Amazon Analysis Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Amazon Analysis Generator": {
+      "main": [
+        [
+          {
+            "node": "Wait After Amazon",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait After Amazon": {
+      "main": [
+        [
+          {
+            "node": "Comparison Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comparison Generator": {
+      "main": [
+        [
+          {
+            "node": "Wait After Comparison",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait After Comparison": {
+      "main": [
+        [
+          {
+            "node": "Pricing & Whitespace Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pricing & Whitespace Generator": {
+      "main": [
+        [
+          {
+            "node": "Wait After Pricing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait After Pricing": {
+      "main": [
+        [
+          {
+            "node": "Recommendations Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recommendations Generator": {
+      "main": [
+        [
+          {
+            "node": "Wait Before Supplier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Before Supplier": {
+      "main": [
+        [
+          {
+            "node": "Supplier Identification Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supplier Identification Generator": {
+      "main": [
+        [
+          {
+            "node": "HTML Assembler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTML Assembler": {
+      "main": [
+        [
+          {
+            "node": "Clean AI output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean AI output": {
+      "main": [
+        [
+          {
+            "node": "Download HTML file from Here",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Scope Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Executive Summary Generator",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Amazon Analysis Generator",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Comparison Generator",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Pricing & Whitespace Generator",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Recommendations Generator",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Supplier Identification Generator",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "d495761c-7bbf-4c95-b40e-d7d689c0fef1",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "9cc72e624a95074e57efa71bf639f34fbd686eeccbc9218238c6585d3ef05321"
+  },
+  "nodeGroups": [],
+  "id": "rPjJMtASYxLmQrkd",
+  "tags": []
+}
